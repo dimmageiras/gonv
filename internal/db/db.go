@@ -229,6 +229,25 @@ func EnablePM(db *sql.DB, installName, name, version string) error {
 	return err
 }
 
+func IsPMEnabled(db *sql.DB, installName, name string) (bool, error) {
+	var n int
+	if err := db.QueryRow(
+		`SELECT count(*) FROM enabled_pm WHERE install_name = ? AND name = ?`,
+		installName, name,
+	).Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+func DisablePM(db *sql.DB, installName, name string) error {
+	_, err := db.Exec(
+		`DELETE FROM enabled_pm WHERE install_name = ? AND name = ?`,
+		installName, name,
+	)
+	return err
+}
+
 func isPrefixDir(child, parent string) bool {
 	if len(child) < len(parent) {
 		return false

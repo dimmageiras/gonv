@@ -133,6 +133,7 @@ its own everything. They never collide.
 | `gonv uninstall <name>` | Remove an install by version or alias, including its directory and DB records. |
 | `gonv use <name>` | Pin the current directory (and subdirectories) to an install. |
 | `gonv enable <pm>[@version]` | Install `pnpm` or `yarn` into the active install. Partial versions accepted. |
+| `gonv disable <pm>` | Uninstall `pnpm` or `yarn` from the active install (removes its binaries and DB record). |
 | `gonv list` | List all installs. |
 | `gonv list-remote [--lts]` | List versions available from nodejs.org. Alias: `ls-remote`. |
 | `gonv current` | Print the install active in the current directory. |

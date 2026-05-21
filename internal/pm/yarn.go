@@ -95,6 +95,18 @@ func installYarn(nodeDir, version string) error {
 	return os.WriteFile(filepath.Join(nodeDir, "yarn.cmd"), []byte(cmdContent), 0o644)
 }
 
+// removeYarn deletes yarn.cmd and the yarn-pkg/ directory from nodeDir.
+// Missing paths are ignored so a partially-cleaned install still
+// completes.
+func removeYarn(nodeDir string) error {
+	for _, name := range []string{"yarn.cmd", "yarn-pkg"} {
+		if err := os.RemoveAll(filepath.Join(nodeDir, name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // downloadAndExtractTgz pulls a gzipped tarball from URL and extracts it
 // into dest, stripping the leading "package/" path component used by npm
 // tarballs.

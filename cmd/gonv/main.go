@@ -31,6 +31,7 @@ func main() {
 		uninstallCmd(),
 		useCmd(),
 		enableCmd(),
+		disableCmd(),
 		listCmd(),
 		listRemoteCmd(),
 		currentCmd(),
@@ -201,6 +202,50 @@ func enableCmd() *cobra.Command {
 				shown = "latest"
 			}
 			fmt.Printf("Enabled %s@%s for install %q.\n", pmName, shown, installName)
+			return nil
+		},
+	}
+}
+
+func disableCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "disable <name>",
+		Short: "Disable a package manager (pnpm, yarn) for the active install",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(_ *cobra.Command, args []string) error {
+			pmName := strings.ToLower(args[0])
+			switch pmName {
+			case "pnpm", "yarn":
+			default:
+				return fmt.Errorf("unsupported package manager %q (supported: pnpm, yarn)", pmName)
+			}
+			db, err := gonvdb.Open()
+			if err != nil {
+				return err
+			}
+			defer db.Close()
+			cwd, err := os.Getwd()
+			if err != nil {
+				return err
+			}
+			installName, err := node.ResolveForCWD(db, cwd)
+			if err != nil {
+				return err
+			}
+			enabled, err := gonvdb.IsPMEnabled(db, installName, pmName)
+			if err != nil {
+				return err
+			}
+			if !enabled {
+				return fmt.Errorf("%s is not enabled for install %q", pmName, installName)
+			}
+			if err := pm.Disable(installName, pmName); err != nil {
+				return err
+			}
+			if err := gonvdb.DisablePM(db, installName, pmName); err != nil {
+				return err
+			}
+			fmt.Printf("Disabled %s for install %q.\n", pmName, installName)
 			return nil
 		},
 	}

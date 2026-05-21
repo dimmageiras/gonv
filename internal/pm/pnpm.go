@@ -16,6 +16,10 @@ import (
 const (
 	pnpmLatestAPI  = "https://api.github.com/repos/pnpm/pnpm/releases/latest"
 	pnpmReleaseAPI = "https://api.github.com/repos/pnpm/pnpm/releases/tags/v%s"
+	// pnpmManifestFile records the top-level paths installPnpm dropped
+	// into the install dir, so removePnpm can clean up exactly what was
+	// installed regardless of release packaging.
+	pnpmManifestFile = ".gonv-pnpm-files"
 )
 
 type ghAsset struct {
@@ -104,6 +108,7 @@ func installPnpm(nodeDir, version string) error {
 	fmt.Printf("Downloading %s\n", asset.BrowserDownloadURL)
 
 	lower := strings.ToLower(asset.Name)
+	var entries []string
 	switch {
 	case strings.HasSuffix(lower, ".zip"):
 		tmp, err := os.CreateTemp("", "gonv-pnpm-*.zip")
@@ -119,7 +124,8 @@ func installPnpm(nodeDir, version string) error {
 		if err := tmp.Close(); err != nil {
 			return err
 		}
-		if err := extractPnpmArchive(tmpPath, nodeDir); err != nil {
+		entries, err = extractPnpmArchive(tmpPath, nodeDir)
+		if err != nil {
 			return fmt.Errorf("extract pnpm: %w", err)
 		}
 	default:
@@ -135,6 +141,7 @@ func installPnpm(nodeDir, version string) error {
 		if err := out.Close(); err != nil {
 			return err
 		}
+		entries = []string{"pnpm.exe"}
 	}
 
 	if _, err := os.Stat(filepath.Join(nodeDir, "pnpm.exe")); err != nil {
@@ -145,7 +152,59 @@ func installPnpm(nodeDir, version string) error {
 	// idiomatic replacement is `pnpm dlx <pkg>`.
 	pnpxCmd := "@echo off\r\n" +
 		"\"%~dp0pnpm.exe\" dlx %*\r\n"
-	return os.WriteFile(filepath.Join(nodeDir, "pnpx.cmd"), []byte(pnpxCmd), 0o644)
+	if err := os.WriteFile(filepath.Join(nodeDir, "pnpx.cmd"), []byte(pnpxCmd), 0o644); err != nil {
+		return err
+	}
+	entries = appendUnique(entries, "pnpx.cmd")
+
+	return writePnpmManifest(nodeDir, entries)
+}
+
+// writePnpmManifest records the top-level entries installPnpm dropped
+// into nodeDir so removePnpm can clean up exactly what was installed.
+func writePnpmManifest(nodeDir string, entries []string) error {
+	body := strings.Join(entries, "\n") + "\n"
+	return os.WriteFile(filepath.Join(nodeDir, pnpmManifestFile), []byte(body), 0o644)
+}
+
+func appendUnique(s []string, v string) []string {
+	for _, x := range s {
+		if x == v {
+			return s
+		}
+	}
+	return append(s, v)
+}
+
+// removePnpm deletes everything installPnpm dropped into nodeDir,
+// driven by the manifest written at install time. Missing paths are
+// ignored so a partially-cleaned install still completes. Installs
+// created before the manifest existed fall back to removing the
+// well-known set (pnpm.exe, pnpx.cmd).
+func removePnpm(nodeDir string) error {
+	manifestPath := filepath.Join(nodeDir, pnpmManifestFile)
+	data, err := os.ReadFile(manifestPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			for _, name := range []string{"pnpm.exe", "pnpx.cmd"} {
+				if err := os.RemoveAll(filepath.Join(nodeDir, name)); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+		return err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(nodeDir, line)); err != nil {
+			return err
+		}
+	}
+	return os.Remove(manifestPath)
 }
 
 // pickWinX64Asset picks the Windows x64 asset from a release. It prefers
@@ -199,11 +258,13 @@ func downloadInto(url string, w io.Writer) error {
 // extractPnpmArchive extracts a pnpm release zip into dst. It strips a
 // single common top-level directory (e.g. "dist/" or "pnpm-win32-x64/")
 // when every entry sits underneath it, so pnpm.exe lands directly at
-// dst/pnpm.exe.
-func extractPnpmArchive(zipPath, dst string) error {
+// dst/pnpm.exe. The returned slice holds the unique top-level entries
+// that were created under dst, so callers can persist a manifest for
+// later cleanup.
+func extractPnpmArchive(zipPath, dst string) ([]string, error) {
 	r, err := zip.OpenReader(zipPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer r.Close()
 
@@ -213,26 +274,36 @@ func extractPnpmArchive(zipPath, dst string) error {
 	}
 	prefix := commonTopLevel(names)
 
+	seen := make(map[string]struct{})
+	var topLevel []string
 	for _, f := range r.File {
 		name := strings.TrimPrefix(filepath.ToSlash(f.Name), prefix)
 		if name == "" {
 			continue
 		}
+		top := name
+		if i := strings.Index(name, "/"); i >= 0 {
+			top = name[:i]
+		}
+		if _, ok := seen[top]; !ok {
+			seen[top] = struct{}{}
+			topLevel = append(topLevel, top)
+		}
 		out := filepath.Join(dst, filepath.FromSlash(name))
 		if f.FileInfo().IsDir() {
 			if err := os.MkdirAll(out, 0o755); err != nil {
-				return err
+				return nil, err
 			}
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
-			return err
+			return nil, err
 		}
 		if err := writeZipFile(f, out); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	return topLevel, nil
 }
 
 // commonTopLevel returns the shared first-segment path (with trailing /)
